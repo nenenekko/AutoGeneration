@@ -10,6 +10,9 @@ from googleapiclient.http import MediaFileUpload
 from google.oauth2.credentials import Credentials
 
 from openai import OpenAI
+from dotenv import load_dotenv
+
+load_dotenv()
 
 
 # ==========
@@ -190,7 +193,7 @@ def build_sora_prompt_from_script(script_text: str) -> str:
 # ③ Sora 2 API で動画生成
 # ==========
 
-def generate_video_with_sora(script_text: str, seconds: int = 10, size: str = "1080x1920") -> Path:
+def generate_video_with_sora(script_text: str, seconds: int = 8, size: str = "1280x720") -> Path:
     client = get_openai_client()
 
     prompt = build_sora_prompt_from_script(script_text)
