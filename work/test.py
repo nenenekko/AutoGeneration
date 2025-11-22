@@ -1,48 +1,30 @@
-import os
-import time
 import json
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-from google.oauth2.credentials import Credentials
-
 from openai import OpenAI
-from dotenv import load_dotenv
 
-load_dotenv()
-
-
-# ==========
-# 設定
-# ==========
-
-DB_PATH = "video_logs.db"
-VIDEO_OUTPUT_DIR = Path("generated_videos")
-VIDEO_OUTPUT_DIR.mkdir(exist_ok=True)
-
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-OPENAI_MODEL_STRATEGY = "gpt-4.1"
-OPENAI_MODEL_SCRIPT = "gpt-4.1-mini"
-
-YOUTUBE_CHANNEL_ID = os.getenv("YOUTUBE_CHANNEL_ID")
-YOUTUBE_CREDENTIALS_FILE = "youtube_token.json"
-
+from auto_generation.settings import AppSettings
 
 # ==========
 # ユーティリティ
 # ==========
 
-def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
+
+def get_db_connection(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def init_db():
-    conn = get_db_connection()
+def init_db(db_path: str) -> None:
+    conn = get_db_connection(db_path)
     cur = conn.cursor()
     cur.execute(
         """
@@ -65,9 +47,9 @@ def init_db():
     conn.close()
 
 
-def load_youtube_credentials():
+def load_youtube_credentials(credentials_file: str) -> Credentials:
     creds = Credentials.from_authorized_user_file(
-        YOUTUBE_CREDENTIALS_FILE,
+        credentials_file,
         scopes=[
             "https://www.googleapis.com/auth/youtube.upload",
             "https://www.googleapis.com/auth/yt-analytics.readonly",
@@ -76,22 +58,22 @@ def load_youtube_credentials():
     return creds
 
 
-def get_youtube_clients():
-    creds = load_youtube_credentials()
+def get_youtube_clients(credentials_file: str) -> tuple[Any, Any]:
+    creds = load_youtube_credentials(credentials_file)
     youtube = build("youtube", "v3", credentials=creds)
     yt_analytics = build("youtubeAnalytics", "v2", credentials=creds)
     return youtube, yt_analytics
 
 
-def get_openai_client():
-    return OpenAI(api_key=OPENAI_API_KEY)
+def get_openai_client(api_key: str) -> OpenAI:
+    return OpenAI(api_key=api_key)
 
 
 # ==========
 # ① 方針・台本生成
 # ==========
 
-def summarize_past_stats_for_prompt(conn) -> str:
+def summarize_past_stats_for_prompt(conn: sqlite3.Connection) -> str:
     cur = conn.cursor()
     cur.execute(
         "SELECT title, views, impressions, click_through_rate "
@@ -150,16 +132,18 @@ JSONのフォーマットは次のとおり:
     """.strip()
 
 
-def generate_strategy_and_script():
-    client = get_openai_client()
-    conn = get_db_connection()
+def generate_strategy_and_script(
+    api_key: str, db_path: str, model_strategy: str
+) -> dict[str, Any]:
+    client = get_openai_client(api_key)
+    conn = get_db_connection(db_path)
     past_stats_summary = summarize_past_stats_for_prompt(conn)
     conn.close()
 
     prompt = build_strategy_prompt(past_stats_summary)
 
     resp = client.chat.completions.create(
-        model=OPENAI_MODEL_STRATEGY,
+        model=model_strategy,
         messages=[
             {"role": "system", "content": "You are an expert YouTube short-form content strategist."},
             {"role": "user", "content": prompt},
@@ -193,8 +177,14 @@ def build_sora_prompt_from_script(script_text: str) -> str:
 # ③ Sora 2 API で動画生成
 # ==========
 
-def generate_video_with_sora(script_text: str, seconds: int = 8, size: str = "1280x720") -> Path:
-    client = get_openai_client()
+def generate_video_with_sora(
+    api_key: str,
+    script_text: str,
+    video_output_dir: Path,
+    seconds: int = 8,
+    size: str = "1280x720",
+) -> Path:
+    client = get_openai_client(api_key)
 
     prompt = build_sora_prompt_from_script(script_text)
 
@@ -220,21 +210,24 @@ def generate_video_with_sora(script_text: str, seconds: int = 8, size: str = "12
         bar = "=" * filled_length + "-" * (bar_length - filled_length)
         status_text = "Queued" if video.status == "queued" else "Processing"
 
-        print(f"\rSora 2: {status_text} [{bar}] {progress:.1f}%", end="", flush=True)
+        print(
+            f"\rSora 2: {status_text} [{bar}] {progress:.1f}%", end="", flush=True
+        )
 
         time.sleep(5)
 
     print()
 
     if video.status == "failed":
-        msg = getattr(getattr(video, "error", None), "message", "Video generation failed")
+        msg = getattr(getattr(video, "error", None),
+                      "message", "Video generation failed")
         raise RuntimeError(f"Sora 2 video generation failed: {msg}")
 
     print("Sora 2: video generation completed")
 
     content = client.videos.download_content(video.id, variant="video")
 
-    output_path = VIDEO_OUTPUT_DIR / f"sora2_{int(time.time())}.mp4"
+    output_path = video_output_dir / f"sora2_{int(time.time())}.mp4"
     content.write_to_file(str(output_path))
 
     print("Sora 2: video saved to", output_path)
@@ -246,8 +239,16 @@ def generate_video_with_sora(script_text: str, seconds: int = 8, size: str = "12
 # ④ YouTube アップロード
 # ==========
 
-def upload_to_youtube(video_path: Path, title: str, description: str, tags=None, category_id="22", privacy_status="public"):
-    youtube, _ = get_youtube_clients()
+def upload_to_youtube(
+    credentials_file: str,
+    video_path: Path,
+    title: str,
+    description: str,
+    tags: list[str] | None = None,
+    category_id: str = "22",
+    privacy_status: str = "public",
+) -> str:
+    youtube, _ = get_youtube_clients(credentials_file)
 
     body = {
         "snippet": {
@@ -282,8 +283,8 @@ def upload_to_youtube(video_path: Path, title: str, description: str, tags=None,
 # ⑤ YouTube Analytics から数値更新
 # ==========
 
-def update_video_stats_from_youtube():
-    conn = get_db_connection()
+def update_video_stats_from_youtube(db_path: str, credentials_file: str) -> None:
+    conn = get_db_connection(db_path)
     cur = conn.cursor()
     cur.execute("SELECT id, youtube_video_id, created_at FROM videos")
     rows = cur.fetchall()
@@ -292,7 +293,7 @@ def update_video_stats_from_youtube():
         conn.close()
         return
 
-    youtube, yt_analytics = get_youtube_clients()
+    youtube, yt_analytics = get_youtube_clients(credentials_file)
 
     for row in rows:
         video_id = row["youtube_video_id"]
@@ -335,21 +336,29 @@ def update_video_stats_from_youtube():
 # 1サイクル実行
 # ==========
 
-def run_one_cycle():
-    init_db()
+def run_one_cycle(
+    api_key: str,
+    db_path: str,
+    video_output_dir: Path,
+    youtube_credentials_file: str,
+    model_strategy: str,
+) -> None:
+    init_db(db_path)
 
-    update_video_stats_from_youtube()
+    update_video_stats_from_youtube(db_path, youtube_credentials_file)
 
-    strategy_data = generate_strategy_and_script()
+    strategy_data = generate_strategy_and_script(
+        api_key, db_path, model_strategy)
     video_info = strategy_data["video"]
 
     title = video_info["title"]
     description = video_info["description"]
     script = video_info["script"]
 
-    video_path = generate_video_with_sora(script)
+    video_path = generate_video_with_sora(api_key, script, video_output_dir)
 
     youtube_video_id = upload_to_youtube(
+        youtube_credentials_file,
         video_path=video_path,
         title=title,
         description=description,
@@ -358,7 +367,7 @@ def run_one_cycle():
         privacy_status="public",
     )
 
-    conn = get_db_connection()
+    conn = get_db_connection(db_path)
     cur = conn.cursor()
     cur.execute(
         """
@@ -383,4 +392,14 @@ def run_one_cycle():
 
 
 if __name__ == "__main__":
-    run_one_cycle()
+    settings = AppSettings()
+
+    settings.video_output_dir.mkdir(exist_ok=True)
+
+    run_one_cycle(
+        api_key=settings.openai_api_key,
+        db_path=settings.db_path,
+        video_output_dir=settings.video_output_dir,
+        youtube_credentials_file=settings.youtube_credentials_file,
+        model_strategy=settings.openai_model_strategy,
+    )
