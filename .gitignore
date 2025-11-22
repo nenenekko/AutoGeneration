@@ -1,0 +1,80 @@
+# --- Python 基本 ---
+__pycache__/
+*.py[cod]
+*$py.class
+
+# --- 仮想環境 ---
+venv/
+.env/
+.venv/
+env/
+ENV/
+.conda/
+conda_env/
+
+# --- パッケージング / 配布物 ---
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+# --- ログ / 一時ファイル ---
+*.log
+*.tmp
+*.swp
+*.swo
+
+# --- テスト関連 ---
+.pytest_cache/
+.coverage
+.coverage.*
+.cache/
+nosetests.xml
+coverage.xml
+htmlcov/
+.junit/
+
+# --- 型チェック / Lint ツール ---
+.mypy_cache/
+.pyre/
+.pytype/
+.ruff_cache/
+.dmypy.json
+dmypy.json
+
+# --- Jupyter Notebook ---
+.ipynb_checkpoints/
+
+# --- Django / Flask などフレームワーク系でありがちなもの ---
+*.sqlite3
+db.sqlite3
+instance/
+*.pyc
+
+# --- IDE / エディタ ---
+.vscode/
+.idea/
+*.iml
+*.code-workspace
+
+# --- OSごとのゴミファイル ---
+.DS_Store
+Thumbs.db
+
+# --- 環境変数や秘密情報（あれば） ---
+.env.local
+.env.production
+.env.development
+.secrets/
+*.pem
+*.key
+*.crt
+
+# --- その他、よくあるツール類 ---
+.tox/
+.nox/
+.sphinx/
+docs/_build/
